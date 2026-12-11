@@ -303,39 +303,45 @@ func _apply_position(weight: float) -> void:
 # ── Occlusion Fading ──────────────────────────────────────────────────────────
 
 var _faded_objects := {}
+var _occlusion_ray_timer: float = 0.0
 
 func _handle_occlusion(delta: float) -> void:
 	if _player == null: return
-	
-	var space_state = _player.get_world_3d().direct_space_state
-	
-	# 1. Reset all targets to fully visible
-	for mesh in _faded_objects.keys():
-		if is_instance_valid(mesh):
-			_faded_objects[mesh].target_alpha = 1.0
-			
-	var current_pos = global_position
-	var target_pos = _player.global_position + Vector3(0, 1.0, 0) # Raycast to player's chest
-	
-	var exclude = [_player.get_rid()]
-	
-	# 2. Cast rays to find all obstructing objects
-	for i in range(5): # Check up to 5 overlapping obstacles
-		# Raycast from PLAYER to CAMERA! This ensures it hits the outside of the tree canopy.
-		var query = PhysicsRayQueryParameters3D.create(target_pos, current_pos)
-		query.exclude = exclude
-		query.hit_from_inside = true
-		var result = space_state.intersect_ray(query)
+
+	# Throttle expensive multi-ray occlusion queries to 10 Hz while still
+	# smoothly interpolating mesh fade opacity every frame.
+	_occlusion_ray_timer -= delta
+	if _occlusion_ray_timer <= 0.0:
+		_occlusion_ray_timer = 0.1
+		var space_state = _player.get_world_3d().direct_space_state
 		
-		if result:
-			exclude.append(result.rid)
-			var collider = result.collider
-			if collider is StaticBody3D:
-				var mesh_node = collider.get_parent()
-				if mesh_node is MeshInstance3D:
-					_mark_mesh_for_fade(mesh_node)
-		else:
-			break
+		# 1. Reset all targets to fully visible
+		for mesh in _faded_objects.keys():
+			if is_instance_valid(mesh):
+				_faded_objects[mesh].target_alpha = 1.0
+				
+		var current_pos = global_position
+		var target_pos = _player.global_position + Vector3(0, 1.0, 0) # Raycast to player's chest
+		
+		var exclude = [_player.get_rid()]
+		
+		# 2. Cast rays to find all obstructing objects
+		for i in range(5): # Check up to 5 overlapping obstacles
+			# Raycast from PLAYER to CAMERA! This ensures it hits the outside of the tree canopy.
+			var query = PhysicsRayQueryParameters3D.create(target_pos, current_pos)
+			query.exclude = exclude
+			query.hit_from_inside = true
+			var result = space_state.intersect_ray(query)
+			
+			if result:
+				exclude.append(result.rid)
+				var collider = result.collider
+				if collider is StaticBody3D:
+					var mesh_node = collider.get_parent()
+					if mesh_node is MeshInstance3D:
+						_mark_mesh_for_fade(mesh_node)
+			else:
+				break
 			
 	# 3. Process fading animations
 	var meshes_to_remove = []

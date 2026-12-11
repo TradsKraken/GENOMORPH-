@@ -38,6 +38,11 @@ var target: Node3D = null
 var _hp_bg: Sprite3D
 var _hp_fg: Sprite3D
 var _level_label: Label3D
+var _cull_check_timer: float = 0.0
+var _is_distance_culled: bool = false
+
+static var _shared_hp_bg_tex: GradientTexture2D = null
+static var _shared_hp_fg_tex: GradientTexture2D = null
 
 func _ready() -> void:
 	_apply_level_scaling()
@@ -106,45 +111,48 @@ func hide_from_minimap() -> void:
 		hud.remove_minimap_marker(self)
 
 func _create_health_bar() -> void:
-	# Background
-	var bg_grad = Gradient.new()
-	bg_grad.set_color(0, Color(0.1, 0.1, 0.1, 0.8))
-	bg_grad.set_color(1, Color(0.1, 0.1, 0.1, 0.8))
-	var bg_tex = GradientTexture2D.new()
-	bg_tex.gradient = bg_grad
-	bg_tex.width = 150
-	bg_tex.height = 15
-	
+	# Share health-bar textures across all enemies to save VRAM and startup time
+	if _shared_hp_bg_tex == null:
+		var bg_grad = Gradient.new()
+		bg_grad.set_color(0, Color(0.1, 0.1, 0.1, 0.8))
+		bg_grad.set_color(1, Color(0.1, 0.1, 0.1, 0.8))
+		_shared_hp_bg_tex = GradientTexture2D.new()
+		_shared_hp_bg_tex.gradient = bg_grad
+		_shared_hp_bg_tex.width = 150
+		_shared_hp_bg_tex.height = 15
+
+	if _shared_hp_fg_tex == null:
+		var fg_grad = Gradient.new()
+		fg_grad.set_color(0, Color(0.9, 0.2, 0.2, 1.0))
+		fg_grad.set_color(1, Color(0.9, 0.2, 0.2, 1.0))
+		_shared_hp_fg_tex = GradientTexture2D.new()
+		_shared_hp_fg_tex.gradient = fg_grad
+		_shared_hp_fg_tex.width = 150
+		_shared_hp_fg_tex.height = 15
+
 	_hp_bg = Sprite3D.new()
-	_hp_bg.texture = bg_tex
+	_hp_bg.texture = _shared_hp_bg_tex
 	_hp_bg.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_hp_bg.no_depth_test = true
 	_hp_bg.position = Vector3(0, 1.4, 0)
 	_hp_bg.pixel_size = 0.01
+	_hp_bg.visibility_range_end = 24.0
 	_hp_bg.visible = false
 	add_child(_hp_bg)
-	
-	# Foreground
-	var fg_grad = Gradient.new()
-	fg_grad.set_color(0, Color(0.9, 0.2, 0.2, 1.0))
-	fg_grad.set_color(1, Color(0.9, 0.2, 0.2, 1.0))
-	var fg_tex = GradientTexture2D.new()
-	fg_tex.gradient = fg_grad
-	fg_tex.width = 150
-	fg_tex.height = 15
-	
+
 	_hp_fg = Sprite3D.new()
-	_hp_fg.texture = fg_tex
+	_hp_fg.texture = _shared_hp_fg_tex
 	_hp_fg.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_hp_fg.no_depth_test = true
 	_hp_fg.centered = false
 	_hp_fg.offset = Vector2(-75, -7.5)
 	_hp_fg.position = Vector3(0, 1.4, 0.001)
 	_hp_fg.pixel_size = 0.01
+	_hp_fg.visibility_range_end = 24.0
 	_hp_fg.visible = false
 	add_child(_hp_fg)
-	
-	# Level Label
+
+	# Level Label (culled automatically beyond 22m)
 	_level_label = Label3D.new()
 	_level_label.text = "Lv. %d" % enemy_level
 	_level_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -154,8 +162,9 @@ func _create_health_bar() -> void:
 	_level_label.outline_render_priority = 0
 	_level_label.outline_size = 16
 	_level_label.font_size = 256
+	_level_label.visibility_range_end = 22.0
 	add_child(_level_label)
-	
+
 	_update_level_label_color()
 
 func take_damage(amount: float, knockback: Vector3 = Vector3.ZERO) -> void:
@@ -209,8 +218,25 @@ func _physics_process(delta: float) -> void:
 		var players = get_tree().get_nodes_in_group("player")
 		if players.size() > 0:
 			target = players[0]
-	if target and is_instance_valid(target) and global_position.distance_to(target.global_position) <= detection_radius:
-		PlayerData.discover_species(_species_knowledge_id())
+
+	# Distance culling for distant idle/patrolling enemies: skip physics & AI
+	# when far beyond the camera draw distance, re-checking every 0.5s.
+	if target and is_instance_valid(target):
+		if _is_distance_culled:
+			_cull_check_timer -= delta
+			if _cull_check_timer > 0.0:
+				return
+			_cull_check_timer = 0.5
+		var cull_dist: float = maxf((SettingsManager.draw_distance if SettingsManager else 60.0) + 10.0, 48.0)
+		var dist_sq: float = global_position.distance_squared_to(target.global_position)
+		if dist_sq > cull_dist * cull_dist and (current_state == AIState.IDLE or current_state == AIState.PATROL):
+			_is_distance_culled = true
+			_cull_check_timer = 0.5
+			velocity = Vector3.ZERO
+			return
+		_is_distance_culled = false
+		if dist_sq <= detection_radius * detection_radius:
+			PlayerData.discover_species(_species_knowledge_id())
 			
 	if uses_gravity and not is_on_floor():
 		velocity.y -= gravity * delta

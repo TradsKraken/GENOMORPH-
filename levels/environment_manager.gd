@@ -58,8 +58,11 @@ func _setup_scene() -> void:
 		_dir_light.shadow_blur = 1.5
 		
 	_force_shadows(scene)
+	_optimize_scene_culling(scene)
 	_force_collisions(scene)
 	_apply_graphics_quality()
+	if SettingsManager:
+		SettingsManager.call_deferred("apply_settings")
 	_update_environment(PlayerData.genome_fragments, true)
 
 func _find_directional_light(node: Node) -> DirectionalLight3D:
@@ -83,12 +86,14 @@ func _apply_graphics_quality() -> void:
 		environment.fog_enabled = true
 		_dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 		_dir_light.directional_shadow_blend_splits = false
+		_dir_light.directional_shadow_max_distance = minf(28.0, SettingsManager.draw_distance)
 	elif q == 1: # Medium
 		environment.ssao_enabled = false
 		environment.volumetric_fog_enabled = false
 		environment.fog_enabled = true
 		_dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_dir_light.directional_shadow_blend_splits = false
+		_dir_light.directional_shadow_max_distance = minf(48.0, SettingsManager.draw_distance)
 	elif q == 2: # High
 		environment.ssao_enabled = true
 		environment.ssao_radius = 1.0
@@ -99,12 +104,22 @@ func _apply_graphics_quality() -> void:
 		environment.fog_enabled = false
 		_dir_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		_dir_light.directional_shadow_blend_splits = true
+		_dir_light.directional_shadow_max_distance = minf(80.0, SettingsManager.draw_distance)
+
+const FOLIAGE_KEYWORDS := ["grass", "weed", "flower", "leaf", "leaves", "reed", "fern", "lily", "cattail", "plant", "mushroom", "bamboo", "bush", "tumbleweed"]
+const GROUND_KEYWORDS := ["terrain", "ground", "floor", "plane", "water", "arena"]
+
+func _is_keyword_match(name_lower: String, keywords: Array) -> bool:
+	for kw in keywords:
+		if kw in name_lower:
+			return true
+	return false
 
 func _force_shadows(node: Node) -> void:
 	if node is MeshInstance3D:
-		# Optimize performance by disabling shadow casting on grass and small details
 		var node_name_lower = node.name.to_lower()
-		if "grass" in node_name_lower or "weed" in node_name_lower or "flower" in node_name_lower:
+		# Optimize performance by disabling shadow casting on foliage, small details, and ground/water planes
+		if _is_keyword_match(node_name_lower, FOLIAGE_KEYWORDS) or _is_keyword_match(node_name_lower, GROUND_KEYWORDS):
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -119,6 +134,40 @@ func _force_shadows(node: Node) -> void:
 				
 	for child in node.get_children():
 		_force_shadows(child)
+
+## Automatically applies distance culling (visibility ranges), light distance
+## fade, and shadow culling across the level for low-end / mobile GPUs.
+func _optimize_scene_culling(node: Node) -> void:
+	if node.is_in_group("player") or node.is_in_group("enemies"):
+		return
+
+	if node is OmniLight3D or node is SpotLight3D:
+		node.shadow_enabled = false
+		node.distance_fade_enabled = true
+		node.distance_fade_begin = 22.0
+		node.distance_fade_length = 8.0
+	elif node is MeshInstance3D and node.mesh != null:
+		var name_lower := node.name.to_lower()
+		var aabb: AABB = node.get_aabb()
+		var world_scale: Vector3 = node.global_transform.basis.get_scale().abs()
+		var max_extent: float = maxf(aabb.size.x * world_scale.x, maxf(aabb.size.y * world_scale.y, aabb.size.z * world_scale.z))
+
+		var is_ground := _is_keyword_match(name_lower, GROUND_KEYWORDS) or max_extent > 35.0
+		if not is_ground:
+			var is_foliage := _is_keyword_match(name_lower, FOLIAGE_KEYWORDS)
+			if is_foliage and not node.is_in_group("foliage_detail"):
+				node.add_to_group("foliage_detail")
+			if not node.is_in_group("cullable_meshes"):
+				node.add_to_group("cullable_meshes")
+			if is_foliage or max_extent <= 2.5:
+				node.set_meta("cull_tier", "small")
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				node.set_meta("cull_tier", "medium")
+			node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+	for child in node.get_children():
+		_optimize_scene_culling(child)
 
 func _force_collisions(node: Node) -> void:
 	if node is MeshInstance3D and "plane_002" in node.name.to_lower():
@@ -138,7 +187,13 @@ func _fix_material_for_shadows(mat: Material, node_name: String) -> void:
 	if mat is StandardMaterial3D:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 		mat.emission_enabled = false
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		# Keep backface culling ON for solid meshes (halves GPU rasterization cost);
+		# only disable it on thin double-sided foliage cards.
+		var name_lower := node_name.to_lower()
+		if _is_keyword_match(name_lower, FOLIAGE_KEYWORDS):
+			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		else:
+			mat.cull_mode = BaseMaterial3D.CULL_BACK
 		
 		# If the soil/ground is too dark, shadows are invisible because the lit color is already black!
 		# We force extremely dark colors to be slightly brighter so the shadow has room to appear.
@@ -146,7 +201,7 @@ func _fix_material_for_shadows(mat: Material, node_name: String) -> void:
 		if c.v < 0.35:
 			mat.albedo_color = Color.from_hsv(c.h, c.s, 0.35, c.a)
 			
-		if "ground" in node_name.to_lower():
+		if "ground" in name_lower:
 			mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_DISABLED
 
 func _on_genome_collected(current: int, _total: int) -> void:
