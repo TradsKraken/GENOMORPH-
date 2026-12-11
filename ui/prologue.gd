@@ -80,8 +80,9 @@ func _ready() -> void:
 	_text_label.fit_content = true
 	textzone.add_child(_text_label)
 	
+	var is_mobile: bool = OS.has_feature("android") or OS.has_feature("ios") or OS.get_name() in ["Android", "iOS"]
 	var prompt_label = Label.new()
-	prompt_label.text = "Press ESC or SPACE to skip"
+	prompt_label.text = "Tap anywhere to skip" if is_mobile else "Press ESC or SPACE to skip"
 	prompt_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.3))
 	prompt_label.add_theme_font_size_override("font_size", 14)
 	prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

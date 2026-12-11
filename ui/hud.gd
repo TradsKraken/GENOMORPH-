@@ -242,8 +242,11 @@ func _has_blocking_submenu() -> bool:
 			return true
 	return false
 
+func _is_mobile_platform() -> bool:
+	return OS.has_feature("android") or OS.has_feature("ios") or OS.get_name() in ["Android", "iOS"]
+
 func _handle_keyboard_shortcut(event: InputEventKey) -> void:
-	if _tut_active:
+	if _is_mobile_platform() or _tut_active:
 		return
 
 	if event.keycode == KEY_H:
@@ -335,6 +338,8 @@ func _try_quick_switch_species(species_id: String) -> void:
 var _controls_help_panel: PanelContainer = null
 
 func _toggle_controls_help() -> void:
+	if _is_mobile_platform():
+		return
 	if not is_instance_valid(_controls_help_panel):
 		_build_controls_help_panel()
 	_controls_help_panel.visible = not _controls_help_panel.visible
@@ -400,7 +405,7 @@ func _build_controls_help_panel() -> void:
 	_root.add_child(_controls_help_panel)
 
 func _add_key_hint(btn: Control, key_text: String) -> void:
-	if OS.get_name() in ["Android", "iOS"] or not is_instance_valid(btn):
+	if _is_mobile_platform() or not is_instance_valid(btn):
 		return
 	if btn.has_node("KeyHintBadge"):
 		return
@@ -1877,7 +1882,7 @@ func _build_action_buttons() -> void:
 	_add_key_hint(_menu_btn, "ESC")
 	_add_key_hint(_species_toggle, "TAB")
 
-	if OS.get_name() not in ["Android", "iOS"] and not _root.has_node("KeyboardHelpHint"):
+	if not _is_mobile_platform() and not _root.has_node("KeyboardHelpHint"):
 		var help_hint := Label.new()
 		help_hint.name = "KeyboardHelpHint"
 		help_hint.text = "[H] Controls  •  WASD Move  •  J/K/Space/R Combat  •  E Interact  •  1-3 Forms"
