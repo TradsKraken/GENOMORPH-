@@ -98,6 +98,16 @@ func _on_learn_more() -> void:
 		panel.custom_minimum_size.y = start_y
 		tw.tween_property(panel, "custom_minimum_size:y", start_y + 200, 0.25).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 
+func _input(event: InputEvent) -> void:
+	var key_event: InputEventKey = event as InputEventKey
+	if key_event != null and key_event.pressed and not key_event.echo:
+		if key_event.keycode in [KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_E]:
+			get_viewport().set_input_as_handled()
+			_on_close()
+		elif key_event.keycode in [KEY_TAB, KEY_L] and is_instance_valid(learn_more_btn) and learn_more_btn.visible:
+			get_viewport().set_input_as_handled()
+			_on_learn_more()
+
 func _on_close() -> void:
 	if AudioManager.has_method("play_sfx"):
 		AudioManager.play_sfx("tap_button")

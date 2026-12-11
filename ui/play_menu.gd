@@ -1,4 +1,4 @@
-﻿extends CanvasLayer
+extends CanvasLayer
 
 signal new_game(slot: int)
 signal load_game(slot: int)
@@ -82,6 +82,7 @@ func _show_main_actions() -> void:
 		_show_slot_selection(false)
 	)
 	_vbox.add_child(new_game_btn)
+	new_game_btn.call_deferred("grab_focus")
 	
 	var load_game_btn := Button.new()
 	load_game_btn.text = "Load Game"
@@ -269,3 +270,10 @@ func _create_save_slot_card(slot_idx: int, preview: Dictionary, is_loading: bool
 	)
 	
 	return card
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		AudioManager.play_sfx("tap_button")
+		closed.emit()
+		queue_free()

@@ -98,6 +98,9 @@ var _monitor_form: Node3D
 var _basic_cooldown := 0.0
 var _transformation_serial := 0
 var _visual_species := ""
+var _kb_aiming_jump: bool = false
+var _kb_jump_hold_time: float = 0.0
+var _kb_aim_vec: Vector2 = Vector2.ZERO
 
 # ── Lifecycle ────────────────────────────────────────────────────────────────
 
@@ -111,15 +114,7 @@ func _ready() -> void:
 	_respawn_point = global_position
 	rotation.y = PI
 	add_to_group("player")
-	if not InputMap.has_action("attack"):
-		InputMap.add_action("attack")
-	if not InputMap.has_action("skill1"):
-		InputMap.add_action("skill1")
-	if not InputMap.has_action("ultimate"):
-		InputMap.add_action("ultimate")
-		var event := InputEventKey.new()
-		event.physical_keycode = KEY_R
-		InputMap.action_add_event("ultimate", event)
+	_ensure_keyboard_actions()
 	# Defer joystick lookup so the entire scene tree is ready first.
 	call_deferred("_find_joystick")
 	
@@ -485,19 +480,42 @@ func _physics_process(delta: float) -> void:
 
 	# ── Input direction (X-Z plane, top-down) ────────────────────────────────
 	var raw_input: Vector2
-	if input_locked:
+	var ui_blocked := _is_gameplay_input_blocked()
+	if input_locked or ui_blocked:
 		raw_input = Vector2.ZERO
+		if _kb_aiming_jump:
+			cancel_aiming_jump()
 	else:
 		# Prefer joystick on mobile; fall back to keyboard in the editor / desktop.
 		if _joystick != null and _joystick.get_vector().length_squared() > 0.0:
 			raw_input = _joystick.get_vector()
 		else:
 			raw_input = Input.get_vector(
-				"ui_left", "ui_right",   # A / Left  →  D / Right
-				"ui_up",   "ui_down"	 # W / Up	→  S / Down
+				"move_left", "move_right",
+				"move_up",   "move_down"
 			)
+
+	# ── Keyboard Splashdown Jump Aiming (Frog Skill 2) ───────────────────────
+	var move_input := raw_input
+	if _kb_aiming_jump:
+		if not is_aiming_jump or input_locked or ui_blocked:
+			_kb_aiming_jump = false
+		else:
+			_kb_jump_hold_time += delta
+			move_input = Vector2.ZERO
+			if Input.is_action_just_pressed("ui_cancel") or Input.is_key_pressed(KEY_X):
+				cancel_aiming_jump()
+			elif Input.is_action_pressed("skill2"):
+				if raw_input.length_squared() > 0.01:
+					_kb_aim_vec = (_kb_aim_vec + raw_input * delta * 2.8).limit_length(1.0)
+				update_aim_jump(_kb_aim_vec, false)
+			else:
+				_kb_aiming_jump = false
+				var is_quick_tap := _kb_jump_hold_time < 0.18 and _kb_aim_vec.length() < 0.15
+				execute_splash_jump(is_quick_tap)
+
 	# Map 2-D input → 3-D world XZ direction.
-	var direction := Vector3(raw_input.x, 0.0, raw_input.y).normalized()
+	var direction := Vector3(move_input.x, 0.0, move_input.y).normalized()
 	
 	var cam = get_viewport().get_camera_3d()
 	if cam and "view_mode" in cam and cam.view_mode == 1: # THIRD_PERSON
@@ -544,12 +562,25 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, target_angle, 10.0 * delta)
 
 	# ── Attacking ────────────────────────────────────────────────────────────
-	if not input_locked:
+	if not input_locked and not ui_blocked:
 		if Input.is_action_just_pressed("attack"):
 			print("[ATTACK DEBUG] is_action_just_pressed(attack)=true")
 			_attack()
 		if Input.is_action_just_pressed("skill1"):
 			_skill1()
+		if Input.is_action_just_pressed("skill2") and not _kb_aiming_jump:
+			if PlayerData.active_species != "frog":
+				use_secondary_skill()
+			else:
+				start_aiming_jump()
+				if is_aiming_jump:
+					_kb_aiming_jump = true
+					_kb_jump_hold_time = 0.0
+					if raw_input.length_squared() > 0.01:
+						_kb_aim_vec = raw_input.normalized() * 0.65
+					else:
+						_kb_aim_vec = Vector2.ZERO
+					update_aim_jump(_kb_aim_vec, false)
 		if Input.is_action_just_pressed("ultimate"):
 			_activate_ultimate()
 
@@ -695,6 +726,7 @@ func update_aim_jump(drag_vec: Vector2, is_cancelled: bool = false) -> void:
 		_reticle.modulate = Color(0.2, 0.6, 1.0, 1.0) # Normal blue
 
 func cancel_aiming_jump() -> void:
+	_kb_aiming_jump = false
 	if not is_aiming_jump: return
 	is_aiming_jump = false
 	_reticle.visible = false
@@ -1158,6 +1190,58 @@ func _update_animation(direction: Vector3) -> void:
 	else:
 		# Idle
 		animation_player.speed_scale = 1.0
+
+func _ensure_keyboard_actions() -> void:
+	_ensure_action_keys("move_up", [KEY_W, KEY_UP])
+	_ensure_action_keys("move_down", [KEY_S, KEY_DOWN])
+	_ensure_action_keys("move_left", [KEY_A, KEY_LEFT])
+	_ensure_action_keys("move_right", [KEY_D, KEY_RIGHT])
+	_ensure_action_keys("attack", [KEY_J, KEY_Z])
+	_ensure_action_keys("skill1", [KEY_K, KEY_Q])
+	_ensure_action_keys("skill2", [KEY_SPACE, KEY_L])
+	_ensure_action_keys("ultimate", [KEY_R, KEY_U])
+	_ensure_action_keys("interact", [KEY_E, KEY_F])
+
+func _ensure_action_keys(action_name: String, keys: Array) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name)
+	for key in keys:
+		var exists := false
+		for ev in InputMap.action_get_events(action_name):
+			if ev is InputEventKey and (ev.physical_keycode == key or ev.keycode == key):
+				exists = true
+				break
+		if not exists:
+			var event := InputEventKey.new()
+			event.physical_keycode = key
+			InputMap.action_add_event(action_name, event)
+
+func _is_gameplay_input_blocked() -> bool:
+	if get_tree().paused:
+		return true
+	if get_tree().get_first_node_in_group("knowledge_popup") != null:
+		return true
+	if get_tree().get_first_node_in_group("progression_menu") != null:
+		return true
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud:
+		if hud.get("_tut_active"):
+			return true
+		if hud.get("_menu_open"):
+			return true
+		var sub_panel = hud.get("_subtitle_panel")
+		if sub_panel and sub_panel.visible and sub_panel.modulate.a > 0.3:
+			return true
+		var genome_panel = hud.get("_genome_popup_panel")
+		if genome_panel and genome_panel.visible and genome_panel.modulate.a > 0.3:
+			return true
+		var quest_panel = hud.get("_quest_panel")
+		if quest_panel and quest_panel.visible:
+			return true
+		var quest_log_panel = hud.get("_quest_log_panel")
+		if quest_log_panel and quest_log_panel.visible:
+			return true
+	return false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:

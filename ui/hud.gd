@@ -195,18 +195,239 @@ func _set_owner_recursive(node: Node, r: Node) -> void:
 		_set_owner_recursive(child, r)
 
 func _input(event: InputEvent) -> void:
+	var key_event: InputEventKey = event as InputEventKey
+	var is_key_press: bool = key_event != null and key_event.pressed and not key_event.echo
+	var is_confirm_key: bool = is_key_press and key_event.keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER, KEY_E]
+
 	if _genome_popup_panel and _genome_popup_panel.visible and _genome_popup_panel.modulate.a > 0.5:
 		if event is InputEventScreenTouch or (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 			if event.is_pressed():
 				_hide_genome_popup()
-				
+				return
+		elif is_confirm_key or (is_key_press and key_event.keycode == KEY_ESCAPE):
+			_hide_genome_popup()
+			get_viewport().set_input_as_handled()
+			return
+
+	if _tut_active and is_instance_valid(_tut_tap_overlay) and _tut_tap_overlay.visible:
+		if is_confirm_key:
+			_tut_tap_overlay.pressed.emit()
+			get_viewport().set_input_as_handled()
+			return
+
 	if _subtitle_panel and _subtitle_panel.visible and _subtitle_panel.modulate.a > 0.5:
-		# Allow tapping anywhere on the screen to skip typing or dismiss the subtitle
-		if (event is InputEventScreenTouch or event is InputEventMouseButton) and event.is_pressed():
+		# Allow tapping anywhere on the screen or pressing Space/Enter/E to skip typing or dismiss the subtitle
+		if ((event is InputEventScreenTouch or event is InputEventMouseButton) and event.is_pressed()) or is_confirm_key:
 			if _subtitle_label.visible_ratio < 1.0:
 				_subtitle_label.visible_characters = -1 # Show all instantly
 			elif _subtitle_time_shown >= _subtitle_min_dismiss_time:
 				hide_subtitle()
+			if is_confirm_key:
+				get_viewport().set_input_as_handled()
+			return
+
+	if is_key_press:
+		_handle_keyboard_shortcut(key_event)
+
+func _has_blocking_submenu() -> bool:
+	if get_tree().get_first_node_in_group("knowledge_popup") != null:
+		return true
+	if get_tree().get_first_node_in_group("progression_menu") != null:
+		return true
+	for child in _root.get_children():
+		if child is KnowledgeMenu or child is SettingsMenu:
+			return true
+	for child in get_children():
+		if child is KnowledgeMenu or child is SettingsMenu:
+			return true
+	return false
+
+func _handle_keyboard_shortcut(event: InputEventKey) -> void:
+	if _tut_active:
+		return
+
+	if event.keycode == KEY_H:
+		if not _has_blocking_submenu():
+			_toggle_controls_help()
+			get_viewport().set_input_as_handled()
+		return
+
+	if event.keycode == KEY_ESCAPE:
+		if is_instance_valid(_controls_help_panel) and _controls_help_panel.visible:
+			_controls_help_panel.visible = false
+			get_viewport().set_input_as_handled()
+			return
+		if _has_blocking_submenu():
+			return
+		if is_instance_valid(_quest_log_panel) and _quest_log_panel.visible:
+			_quest_log_panel.hide()
+			get_tree().paused = false
+			get_viewport().set_input_as_handled()
+			return
+		if is_instance_valid(_quest_panel) and _quest_panel.visible:
+			_quest_panel.visible = false
+			get_viewport().set_input_as_handled()
+			return
+		if _is_minimap_expanded:
+			_toggle_minimap_expanded()
+			get_viewport().set_input_as_handled()
+			return
+		if _species_selector_expanded:
+			_set_species_selector_expanded(false)
+			get_viewport().set_input_as_handled()
+			return
+		var player := get_tree().get_first_node_in_group("player")
+		if player and player.get("is_aiming_jump"):
+			return
+		AudioManager.play_sfx("pause_button")
+		_toggle_menu()
+		get_viewport().set_input_as_handled()
+		return
+
+	if _menu_open or get_tree().paused or _has_blocking_submenu():
+		return
+	if is_instance_valid(_quest_panel) and _quest_panel.visible:
+		return
+	if is_instance_valid(_quest_log_panel) and _quest_log_panel.visible:
+		return
+
+	match event.keycode:
+		KEY_E, KEY_F:
+			if is_instance_valid(_interact_btn) and _interact_btn.visible and _interact_callback.is_valid():
+				AudioManager.play_sfx("dialogue_button")
+				_on_interact_pressed()
+				get_viewport().set_input_as_handled()
+		KEY_TAB:
+			_toggle_species_selector()
+			get_viewport().set_input_as_handled()
+		KEY_1:
+			_try_quick_switch_species("frog")
+			get_viewport().set_input_as_handled()
+		KEY_2:
+			_try_quick_switch_species("salamander")
+			get_viewport().set_input_as_handled()
+		KEY_3:
+			_try_quick_switch_species("water_monitor")
+			get_viewport().set_input_as_handled()
+		KEY_C:
+			_open_character_menu()
+			get_viewport().set_input_as_handled()
+		KEY_B, KEY_G:
+			_open_knowledge_menu()
+			get_viewport().set_input_as_handled()
+		KEY_M:
+			_toggle_minimap_expanded()
+			get_viewport().set_input_as_handled()
+		KEY_O:
+			_open_quest_log()
+			get_viewport().set_input_as_handled()
+		KEY_T:
+			_open_quest_menu()
+			get_viewport().set_input_as_handled()
+
+func _try_quick_switch_species(species_id: String) -> void:
+	if PlayerData.is_species_unlocked(species_id):
+		if PlayerData.active_species != species_id:
+			_on_species_slot_pressed(species_id)
+	else:
+		show_notification("FORM LOCKED", species_id.replace("_", " ").capitalize() + " genome not recovered yet", 1.8)
+
+var _controls_help_panel: PanelContainer = null
+
+func _toggle_controls_help() -> void:
+	if not is_instance_valid(_controls_help_panel):
+		_build_controls_help_panel()
+	_controls_help_panel.visible = not _controls_help_panel.visible
+
+func _build_controls_help_panel() -> void:
+	_controls_help_panel = PanelContainer.new()
+	_controls_help_panel.name = "ControlsHelpPanel"
+	_controls_help_panel.z_index = 90
+	_controls_help_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_controls_help_panel.custom_minimum_size = Vector2(460, 0)
+	_controls_help_panel.offset_left = -230
+	_controls_help_panel.offset_right = 230
+	_controls_help_panel.offset_top = -230
+	_controls_help_panel.offset_bottom = 230
+
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.07, 0.09, 0.96)
+	sb.border_color = Color(0.35, 0.95, 0.72, 0.9)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 24
+	sb.content_margin_right = 24
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
+	_controls_help_panel.add_theme_stylebox_override("panel", sb)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 8)
+	_controls_help_panel.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "KEYBOARD CONTROLS"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 22)
+	title.add_theme_color_override("font_color", Color(0.45, 1.0, 0.76))
+	vbox.add_child(title)
+
+	var body := RichTextLabel.new()
+	body.bbcode_enabled = true
+	body.fit_content = true
+	body.scroll_active = false
+	body.add_theme_font_size_override("normal_font_size", 15)
+	body.text = """[b]Move:[/b]  W A S D  /  Arrow Keys
+[b]Basic Attack:[/b]  J  or  Z
+[b]Skill 1:[/b]  K  or  Q
+[b]Skill 2 / Jump:[/b]  Space  or  L  [color=#99b8ad](Hold + WASD to aim Frog jump, X/Esc to cancel)[/color]
+[b]Ultimate:[/b]  R  or  U
+[b]Interact / Scan:[/b]  E  or  F
+[b]Switch Form:[/b]  1 Frog  •  2 Salamander  •  3 Water Monitor  •  Tab Wheel
+[b]Camera View:[/b]  V  [color=#99b8ad](, / . rotates 3rd-person camera)[/color]
+[b]Menus:[/b]  C Character  •  B Field Guide  •  M Map  •  O Quests  •  T Dialogue
+[b]Advance Dialogue / Tutorial:[/b]  Space  /  Enter  /  E
+[b]Pause / Back:[/b]  Esc    •    [b]Toggle This Help:[/b]  H"""
+	vbox.add_child(body)
+
+	var close_btn := Button.new()
+	close_btn.text = "Close [H / Esc]"
+	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close_btn.pressed.connect(func(): _controls_help_panel.visible = false)
+	vbox.add_child(close_btn)
+
+	_controls_help_panel.visible = false
+	_root.add_child(_controls_help_panel)
+
+func _add_key_hint(btn: Control, key_text: String) -> void:
+	if OS.get_name() in ["Android", "iOS"] or not is_instance_valid(btn):
+		return
+	if btn.has_node("KeyHintBadge"):
+		return
+	var lbl := Label.new()
+	lbl.name = "KeyHintBadge"
+	lbl.text = key_text
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.92, 1.0, 0.96, 0.95))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.08, 0.1, 0.85)
+	sb.border_color = Color(0.45, 0.95, 0.72, 0.75)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 4
+	sb.content_margin_right = 4
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	lbl.add_theme_stylebox_override("normal", sb)
+	lbl.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	lbl.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	lbl.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	lbl.offset_right = 2
+	lbl.offset_bottom = 2
+	btn.add_child(lbl)
 
 func add_minimap_marker(node: Node3D, color: Color = Color(0.2, 1.0, 0.4), hover: bool = true) -> void:
 	if not is_instance_valid(_marker_layer): return
@@ -1647,6 +1868,28 @@ func _build_action_buttons() -> void:
 	_menu_btn.offset_bottom = 80
 	_menu_btn.pressed.connect(func(): AudioManager.play_sfx("pause_button")); _menu_btn.pressed.connect(_toggle_menu)
 	_menu_btn.draw.connect(_draw_pause_icon)
+
+	_add_key_hint(_attack_btn, "J")
+	_add_key_hint(_skill1_btn, "K")
+	_add_key_hint(_jump_btn, "SPC")
+	_add_key_hint(_skill3_btn, "R")
+	_add_key_hint(_interact_btn, "E")
+	_add_key_hint(_menu_btn, "ESC")
+	_add_key_hint(_species_toggle, "TAB")
+
+	if OS.get_name() not in ["Android", "iOS"] and not _root.has_node("KeyboardHelpHint"):
+		var help_hint := Label.new()
+		help_hint.name = "KeyboardHelpHint"
+		help_hint.text = "[H] Controls  •  WASD Move  •  J/K/Space/R Combat  •  E Interact  •  1-3 Forms"
+		help_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		help_hint.add_theme_font_size_override("font_size", 12)
+		help_hint.add_theme_color_override("font_color", Color(0.85, 0.95, 0.9, 0.72))
+		help_hint.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		help_hint.offset_left = 18
+		help_hint.offset_bottom = -12
+		help_hint.offset_top = -32
+		help_hint.offset_right = 620
+		_root.add_child(help_hint)
 
 	# Knowledge Button (Top Right, left of Menu Button)
 	var knowledge_is_new = not _root.has_node("KnowledgeBtn")

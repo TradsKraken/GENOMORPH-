@@ -186,6 +186,15 @@ func _process(delta: float) -> void:
 
 	_last_ground_y = lerp(_last_ground_y, _target_ground_y, 8.0 * delta)
 	
+	if view_mode == ViewMode.THIRD_PERSON:
+		var yaw_input := 0.0
+		if Input.is_key_pressed(KEY_COMMA) or Input.is_key_pressed(KEY_BRACKETLEFT):
+			yaw_input += 1.0
+		if Input.is_key_pressed(KEY_PERIOD) or Input.is_key_pressed(KEY_BRACKETRIGHT):
+			yaw_input -= 1.0
+		if yaw_input != 0.0:
+			_cam_yaw += yaw_input * 2.2 * delta
+
 	if view_mode == ViewMode.CUTSCENE and is_instance_valid(_cutscene_target1) and is_instance_valid(_cutscene_target2):
 		_apply_cutscene_position(delta)
 	else:

@@ -8,6 +8,7 @@ var _panel: PanelContainer
 var _vbox: VBoxContainer
 
 func _ready() -> void:
+	process_mode = PROCESS_MODE_ALWAYS
 	layer = 100 # Ensure it's above other UI
 	
 	# Full screen background
@@ -314,6 +315,11 @@ func _build_sensitivity_slider() -> void:
 	)
 	vbox.add_child(slider)
 	_vbox.add_child(vbox)
+
+func _input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_on_close()
 
 func _on_close() -> void:
 	SettingsManager.save_settings()
